@@ -4,8 +4,11 @@ import { formatCurrency } from '@/lib/format';
 import { useState, useEffect, useMemo } from 'react';
 import { PropertyFilterParams, PropertyType } from '@/types/property';
 import { PropertyService } from '@/services/propertyService';
-import { NeighborhoodService, OFFICIAL_NEIGHBORHOODS_BY_CITY } from '@/services/neighborhoodService';
+import { NeighborhoodService } from '@/services/neighborhoodService';
 import { Search, Building2, MapPin, Home, Shield, RotateCcw, SlidersHorizontal, DollarSign, Bed, Car } from 'lucide-react';
+
+const COASTAL_CITIES = new Set(['São Vicente', 'Mongaguá', 'Praia Grande', 'Santos']);
+const formatCityOption = (city: string) => (COASTAL_CITIES.has(city) ? `${city} (Litoral)` : city);
 
 interface PropertyFilterBarProps {
   onFilterChange: (filters: PropertyFilterParams) => void;
@@ -42,6 +45,17 @@ export default function PropertyFilterBar({ onFilterChange, compact = false, ini
     return PropertyService.getActiveProperties();
     // eslint-disable-next-deps
   }, [propertiesVersion]);
+
+  // Cities dynamically combining official list + custom cities + any registered property cities
+  const availableCities = useMemo(() => {
+    const set = new Set<string>(NeighborhoodService.getCities());
+    activeProperties.forEach((p) => {
+      if (p.city && p.city.trim()) {
+        set.add(p.city.trim());
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [activeProperties, propertiesVersion]);
 
   // Neighborhoods strictly dependent on selected city + registered official list
   const availableNeighborhoods = useMemo(() => {
@@ -163,9 +177,9 @@ export default function PropertyFilterBar({ onFilterChange, compact = false, ini
             className="w-full bg-white border border-stone-300 rounded-xl px-3 py-2.5 text-stone-900 text-xs font-semibold focus:outline-none focus:border-black focus:ring-1 focus:ring-black transition-colors shadow-sm cursor-pointer"
           >
             <option value="todas">Todas as Cidades</option>
-            {Object.keys(OFFICIAL_NEIGHBORHOODS_BY_CITY).map((c) => (
+            {availableCities.map((c) => (
               <option key={c} value={c}>
-                {c === 'São Vicente' ? 'São Vicente (Litoral)' : c}
+                {formatCityOption(c)}
               </option>
             ))}
           </select>

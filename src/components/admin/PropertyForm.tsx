@@ -1,11 +1,11 @@
 'use client';
 import { formatToBRL, formatCurrency } from '@/lib/format';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { PropertyService } from '@/services/propertyService';
 import { ImageService } from '@/services/imageService';
-import { NeighborhoodService, OFFICIAL_NEIGHBORHOODS_BY_CITY } from '@/services/neighborhoodService';
+import { NeighborhoodService } from '@/services/neighborhoodService';
 import { Property, PropertyType, PropertyPurpose, PropertyStatus } from '@/types/property';
 import {
   Save, ArrowLeft, PlusCircle, X, Star, Loader2, Grip,
@@ -33,6 +33,9 @@ const TYPE_LABELS: Record<PropertyType, string> = {
   cobertura: 'Cobertura',
   comercial: 'Comercial',
 };
+
+const COASTAL_CITIES = new Set(['São Vicente', 'Mongaguá', 'Praia Grande', 'Santos']);
+const formatCityOption = (city: string) => (COASTAL_CITIES.has(city) ? `${city} (Litoral)` : city);
 
 const STATUS_LABELS: Record<PropertyStatus, string> = {
   disponivel: 'Disponível',
@@ -80,6 +83,29 @@ export default function PropertyForm({ initialData, mode }: PropertyFormProps) {
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(false);
+  const [cities, setCities] = useState<string[]>(() => NeighborhoodService.getCities());
+  const [isCustomCity, setIsCustomCity] = useState<boolean>(() => {
+    if (initialData?.city) {
+      return !NeighborhoodService.getCities().some(
+        (c) => c.toLowerCase() === initialData.city.trim().toLowerCase()
+      );
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    const syncCities = () => {
+      const updated = NeighborhoodService.getCities();
+      setCities(updated);
+      if (initialData?.city) {
+        const isKnown = updated.some((c) => c.toLowerCase() === initialData.city.trim().toLowerCase());
+        if (isKnown) setIsCustomCity(false);
+      }
+    };
+    syncCities();
+    window.addEventListener('neighborhoods_updated', syncCities);
+    return () => window.removeEventListener('neighborhoods_updated', syncCities);
+  }, [initialData?.city]);
 
   const buildInitial = (): PropertyFormData => {
     if (initialData) {
@@ -245,8 +271,13 @@ export default function PropertyForm({ initialData, mode }: PropertyFormProps) {
     const finalOriginalPrice = origPriceVal && origPriceVal > 0 ? origPriceVal : undefined;
     const isReduced = Boolean(form.isReducedPrice || (finalOriginalPrice && finalOriginalPrice > priceVal));
 
+    const cleanCity = form.city.trim();
+    const cleanNeighborhood = form.neighborhood.trim();
+
     const updatedForm = {
       ...form,
+      city: cleanCity,
+      neighborhood: cleanNeighborhood,
       price: priceVal,
       originalPrice: finalOriginalPrice,
       isReducedPrice: isReduced,
@@ -262,6 +293,8 @@ export default function PropertyForm({ initialData, mode }: PropertyFormProps) {
       } else if (initialData) {
         await PropertyService.updateProperty(initialData.id, updatedForm);
       }
+      NeighborhoodService.addCity(cleanCity);
+      NeighborhoodService.addNeighborhood(cleanCity, cleanNeighborhood);
       setSavedMsg('success');
       setSuccessDetails(
         isDraft
@@ -671,31 +704,63 @@ export default function PropertyForm({ initialData, mode }: PropertyFormProps) {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-              <Field label="Cidade" required>
-                <select
-                  value={form.city}
-                  onChange={(e) => {
-                    update('city', e.target.value);
-                    update('neighborhood', '');
-                  }}
-                  required
-                  className={selectCls}
-                >
-                  <option value="">Selecione a Cidade...</option>
-                  {Object.keys(OFFICIAL_NEIGHBORHOODS_BY_CITY).map((c) => (
-                    <option key={c} value={c}>
-                      {c === 'São Vicente' ? 'São Vicente (Litoral)' : c}
-                    </option>
-                  ))}
-                </select>
+              <Field label="Cidade" required hint={isCustomCity ? "Digite a cidade de SP (será salva na lista automaticamente)" : "Selecione ou clique em 'Outra Cidade'"}>
+                {!isCustomCity ? (
+                  <select
+                    value={form.city}
+                    onChange={(e) => {
+                      if (e.target.value === '__OUTRA__') {
+                        setIsCustomCity(true);
+                        update('city', '');
+                        update('neighborhood', '');
+                      } else {
+                        update('city', e.target.value);
+                        update('neighborhood', '');
+                      }
+                    }}
+                    required
+                    className={selectCls}
+                  >
+                    <option value="">Selecione a Cidade...</option>
+                    {cities.map((c) => (
+                      <option key={c} value={c}>
+                        {formatCityOption(c)}
+                      </option>
+                    ))}
+                    <option value="__OUTRA__">✏️ Outra Cidade (digitar manualmente)...</option>
+                  </select>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={form.city}
+                      onChange={(e) => update('city', e.target.value)}
+                      placeholder="Ex: São Paulo, Campinas, Guarulhos..."
+                      required
+                      autoFocus
+                      className={inputCls}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCustomCity(false);
+                        update('city', '');
+                      }}
+                      className="px-3 py-2 text-xs font-bold text-stone-600 bg-stone-100 hover:bg-stone-200 hover:text-stone-900 rounded-xl transition shrink-0 cursor-pointer"
+                      title="Voltar para a lista suspensa de cidades"
+                    >
+                      Ver Lista
+                    </button>
+                  </div>
+                )}
               </Field>
-              <Field label="Bairro" required hint="Selecione ou digite um bairro">
+              <Field label="Bairro" required hint="Selecione na lista ou digite um novo bairro">
                 <input
                   type="text"
                   list="neighborhoods-list"
                   value={form.neighborhood}
                   onChange={(e) => update('neighborhood', e.target.value)}
-                  placeholder="Ex: Bairro Jardim"
+                  placeholder="Ex: Ipiranga, Bairro Jardim"
                   required
                   className={inputCls}
                 />
